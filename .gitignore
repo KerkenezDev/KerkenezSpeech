@@ -1,26 +1,26 @@
-## Visual Studio & Build Outputs
-[Bb]in/
-[Oo]bj/
+## Rust & Cargo
+/target/
+*.o
+*.res
+*.pdb
+
+## Build & Release Outputs
 publish/
 [Ll]og/
 [Ll]ogs/
-*.user
-*.suo
-*.userosscache
-*.sln.docstates
+
+## IDE & User
 .vs/
 .vscode/
+*.user
+*.suo
 
 ## Native build artifacts
 *.exe
 *.dll
-*.pdb
-!Payload/*.exe
 !app.ico
 
 ## Models & Weights (Downloaded at runtime)
-!/Models/
-!/Models/**
 aiModels/
 *.onnx
 *.int8.onnx

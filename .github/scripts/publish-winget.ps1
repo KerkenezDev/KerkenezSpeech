@@ -63,9 +63,6 @@ PackageIdentifier: $id
 PackageVersion: $version
 $typeBlock
 ${cmd}ReleaseDate: $(([datetime]$release.published_at).ToString('yyyy-MM-dd'))
-Dependencies:
-  PackageDependencies:
-    - PackageIdentifier: Microsoft.DotNet.DesktopRuntime.10
 Installers:
   - Architecture: x64
     InstallerUrl: $downloadUrl

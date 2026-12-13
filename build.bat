@@ -2,62 +2,57 @@
 setlocal enabledelayedexpansion
 
 echo =========================================================
-echo   KerkenezSpeech - Automated Build and Packaging Script
+echo   KerkenezSpeech - Rust Release Build ^& Packaging Script
 echo =========================================================
 echo.
 
-where dotnet >nul 2>&1
+where cargo >nul 2>&1
 if %errorlevel% neq 0 (
-    echo [ERROR] .NET SDK is not found in PATH.
-    echo Please install .NET 10.0 SDK or higher.
-    pause
+    echo [ERROR] Cargo / Rust toolchain not found in PATH.
     exit /b 1
 )
 
-echo [1/4] Restoring project dependencies...
-dotnet restore KerkenezSpeech.slnx
+echo [1/4] Running unit and FFI tests...
+cargo test
 if %errorlevel% neq 0 (
-    echo [ERROR] Restore failed.
-    pause
+    echo [ERROR] Tests failed.
     exit /b %errorlevel%
 )
 
 echo.
-echo [2/4] Compiling KerkenezSpeech (Release)...
-dotnet build KerkenezSpeech.csproj -c Release --no-restore
+echo [2/4] Building KerkenezSpeech (Release)...
+cargo build --release
 if %errorlevel% neq 0 (
-    echo [ERROR] Build failed.
-    pause
+    echo [ERROR] Release build failed.
     exit /b %errorlevel%
 )
 
 echo.
-echo [3/4] Publishing single-file binary to .\publish\...
-dotnet publish KerkenezSpeech.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
-if %errorlevel% neq 0 (
-    echo [ERROR] Publish failed.
-    pause
-    exit /b %errorlevel%
+echo [3/4] Staging binaries into .\publish\...
+if not exist publish mkdir publish
+copy /y target\release\KerkenezSpeech.exe publish\KerkenezSpeech.exe >nul
+copy /y app.ico publish\app.ico >nul
+
+set "NUGET_NATIVE=%USERPROFILE%\.nuget\packages\org.k2fsa.sherpa.onnx.runtime.win-x64\1.13.5\runtimes\win-x64\native"
+if not exist publish\onnxruntime.dll (
+    if exist "%NUGET_NATIVE%\onnxruntime.dll" (
+        copy /y "%NUGET_NATIVE%\onnxruntime.dll" publish\onnxruntime.dll >nul
+    )
+)
+if not exist publish\sherpa-onnx-c-api.dll (
+    if exist "%NUGET_NATIVE%\sherpa-onnx-c-api.dll" (
+        copy /y "%NUGET_NATIVE%\sherpa-onnx-c-api.dll" publish\sherpa-onnx-c-api.dll >nul
+    )
 )
 
 echo.
-echo [4/4] Building Installer (embedding KerkenezSpeech payload)...
-dotnet build Installer/Installer.csproj -c Release
-if %errorlevel% neq 0 (
-    echo [ERROR] Installer build failed.
-    pause
-    exit /b %errorlevel%
-)
+echo [4/4] Verifying staged files...
+dir /b publish
 
 echo.
 echo =========================================================
-echo   [SUCCESS] KerkenezSpeech Build Completed!
+echo   [SUCCESS] KerkenezSpeech Rust Build Completed!
 echo =========================================================
+echo   Daemon / CLI Binary : .\publish\KerkenezSpeech.exe
+echo   Install Command     : .\publish\KerkenezSpeech.exe --install
 echo.
-echo Standalone Executable:
-echo   .\publish\KerkenezSpeech.exe
-echo.
-echo Standalone Installer:
-echo   .\Installer\bin\Release\net10.0-windows\Installer.exe
-echo.
-pause

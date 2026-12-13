@@ -7,8 +7,8 @@ This document details the open-source software libraries, packages, and AI model
 ## Table of Contents
 
 1. [sherpa-onnx](#1-sherpa-onnx)
-2. [NAudio](#2-naudio)
-3. [Microsoft ONNX Runtime](#3-microsoft-onnx-runtime)
+2. [Microsoft ONNX Runtime](#2-microsoft-onnx-runtime)
+3. [Rust Crate Dependencies](#3-rust-crate-dependencies)
 4. [NVIDIA Nemotron-3.5-ASR Models](#4-nvidia-nemotron-35-asr-models)
 5. [Sherpa-ONNX Zipformer ASR Models](#5-sherpa-onnx-zipformer-asr-models)
 
@@ -16,7 +16,7 @@ This document details the open-source software libraries, packages, and AI model
 
 ## 1. sherpa-onnx
 
-- **Component**: `org.k2fsa.sherpa.onnx`, `org.k2fsa.sherpa.onnx.runtime.win-x64`
+- **Component**: `sherpa-onnx-c-api.dll` (v1.13.5, loaded dynamically via FFI)
 - **Project URL**: [https://github.com/k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
 - **Authors**: The Next-gen Kaldi development team
 - **License**: Apache License 2.0
@@ -202,28 +202,9 @@ This document details the open-source software libraries, packages, and AI model
 
 ---
 
-## 2. NAudio
+## 2. Microsoft ONNX Runtime
 
-- **Component**: `NAudio`, `NAudio.Core`, `NAudio.Wasapi`
-- **Project URL**: [https://github.com/naudio/NAudio](https://github.com/naudio/NAudio)
-- **Authors**: Mark Heath and Contributors
-- **License**: MIT License
-
-```text
-Copyright 2020 Mark Heath
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
----
-
-## 3. Microsoft ONNX Runtime
-
-- **Component**: `onnxruntime.dll`
+- **Component**: `onnxruntime.dll` (v1.27.1, pre-loaded beside `sherpa-onnx-c-api.dll` by worker)
 - **Project URL**: [https://github.com/microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)
 - **Authors**: Microsoft Corporation
 - **License**: MIT License
@@ -251,6 +232,29 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## 3. Rust Crate Dependencies
+
+Statically linked into `KerkenezSpeech.exe` (via `Cargo.toml` / `Cargo.lock`):
+
+- **`windows`** (`windows` v0.58.0, `windows-core`, `windows-implement`, `windows-interface`, `windows-result`, `windows-strings`, `windows-targets`, `windows_*`)
+  - **URL**: [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs)
+  - **Authors**: Microsoft Corporation
+  - **License**: `MIT OR Apache-2.0`
+- **`serde` & `serde_json`** (`serde`, `serde_core`, `serde_derive`, `serde_json`, `itoa`, `zmij`, `proc-macro2`, `quote`, `syn`, `unicode-ident`, `memchr`)
+  - **URL**: [https://github.com/serde-rs/serde](https://github.com/serde-rs/serde) · [https://github.com/serde-rs/json](https://github.com/serde-rs/json)
+  - **Authors**: Erick Tryzelaar, David Tolnay, and contributors (`memchr`: Andrew Gallant)
+  - **License**: `MIT OR Apache-2.0` (`zmij`: `MIT`; `memchr`: `Unlicense OR MIT`; `unicode-ident`: `(MIT OR Apache-2.0) AND Unicode-3.0`)
+- **`crossbeam-channel` & `crossbeam-utils`** (`0.5.x` / `0.8.x`)
+  - **URL**: [https://github.com/crossbeam-rs/crossbeam](https://github.com/crossbeam-rs/crossbeam)
+  - **Authors**: The Crossbeam Project Developers
+  - **License**: `MIT OR Apache-2.0`
+- **`unicode-segmentation`** (`1.14.0`)
+  - **URL**: [https://github.com/unicode-rs/unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation)
+  - **Authors**: The Rust Project Developers / unicode-rs
+  - **License**: `MIT OR Apache-2.0`
 
 ---
 
