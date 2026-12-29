@@ -131,8 +131,8 @@ jobs:
           $tmpOut = Join-Path $env:TEMP "ks-ver-out.txt"
           $tmpErr = Join-Path $env:TEMP "ks-ver-err.txt"
           $proc = Start-Process -FilePath $stagedExe -ArgumentList '--version' -NoNewWindow -PassThru -Wait -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
-          $verOut = if (Test-Path $tmpOut) { (Get-Content -Raw $tmpOut).Trim() } else { "" }
-          $verErr = if (Test-Path $tmpErr) { (Get-Content -Raw $tmpErr).Trim() } else { "" }
+          $verOut = if (Test-Path $tmpOut) { "$(Get-Content -Raw $tmpOut)".Trim() } else { "" }
+          $verErr = if (Test-Path $tmpErr) { "$(Get-Content -Raw $tmpErr)".Trim() } else { "" }
           Remove-Item $tmpOut, $tmpErr -Force -ErrorAction SilentlyContinue
           if ($proc.ExitCode -ne 0 -or $verOut -notmatch [regex]::Escape("v$version")) {
             throw "Smoke check failed (exit $($proc.ExitCode)): stdout='$verOut' stderr='$verErr'"
