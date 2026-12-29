@@ -9,7 +9,7 @@ use windows::Win32::System::Registry::{
 use crate::languages;
 use crate::win_util::{appdata_dir, exe_dir, local_appdata_dir, to_wide, userprofile_dir};
 
-pub const CURRENT_VERSION: &str = "0.1.0";
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TypingMode {

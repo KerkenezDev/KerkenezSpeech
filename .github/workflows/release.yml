@@ -1,0 +1,173 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.1)'
+        required: true
+        default: 'v0.1.1'
+
+jobs:
+  build-and-release:
+    name: Build & Publish Release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag & verify Cargo.toml version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
+          $version = $tag.TrimStart('v', 'V')
+          if ($version -notmatch '^\d+\.\d+\.\d+([-.+].+)?$') {
+            throw "Invalid SemVer tag: '$tag' (parsed '$version')"
+          }
+          $baseVer = ($version -split '[-+]')[0]
+
+          $cargoToml = Get-Content -Raw Cargo.toml
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Could not parse package version from Cargo.toml"
+          }
+          $cargoVer = $Matches[1]
+          if ($cargoVer -ne $version) {
+            throw "Cargo.toml version '$cargoVer' does not match release tag version '$version'"
+          }
+
+          $isPre = ($tag -match '-(alpha|beta|rc)').ToString().ToLowerInvariant()
+          "release_tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "base_version=$baseVer" >> $env:GITHUB_OUTPUT
+          "is_prerelease=$isPre" >> $env:GITHUB_OUTPUT
+          Write-Host "Release tag: $tag | Version: $version | Prerelease: $isPre"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup MSYS2 UCRT64 (windres & gcc)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-gcc
+          path-type: inherit
+
+      - name: Ensure UCRT64 on PATH
+        shell: pwsh
+        run: |
+          $bin = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "ucrt64\bin"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $bin "windres.exe") --version
+
+      - name: Download & verify Sherpa-ONNX runtime DLLs (v1.13.5)
+        shell: pwsh
+        run: |
+          $nupkg = Join-Path $env:TEMP "sherpa-onnx-runtime-win-x64-1.13.5.nupkg"
+          $zip = Join-Path $env:TEMP "sherpa-onnx-runtime-win-x64-1.13.5.zip"
+          $extract = Join-Path $env:TEMP "sherpa-onnx-runtime-win-x64-1.13.5"
+          $url = "https://api.nuget.org/v3-flatcontainer/org.k2fsa.sherpa.onnx.runtime.win-x64/1.13.5/org.k2fsa.sherpa.onnx.runtime.win-x64.1.13.5.nupkg"
+
+          Invoke-WebRequest -Uri $url -OutFile $nupkg
+          Move-Item -Path $nupkg -Destination $zip -Force
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+
+          New-Item -ItemType Directory -Force -Path ./publish | Out-Null
+          $native = Join-Path $extract "runtimes\win-x64\native"
+          Copy-Item (Join-Path $native "sherpa-onnx-c-api.dll") ./publish/sherpa-onnx-c-api.dll -Force
+          Copy-Item (Join-Path $native "onnxruntime.dll") ./publish/onnxruntime.dll -Force
+
+          $expected = @{
+            "sherpa-onnx-c-api.dll" = "EB94A15429DCB830374E0AE5C9E646F98985C67DD7EFF9E8B802439EC4EA9388"
+            "onnxruntime.dll"       = "B9F6713C3602A4742680A7E6A77E3F9AC4A676AD9447BCE609E53EFCDA795D7E"
+          }
+          foreach ($name in $expected.Keys) {
+            $actual = (Get-FileHash (Join-Path "./publish" $name) -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($actual -ne $expected[$name]) {
+              throw "SHA-256 mismatch for $name! Expected $($expected[$name]), got $actual"
+            }
+            Write-Host "Verified $name ($actual)"
+          }
+
+      - name: Run release tests
+        run: cargo test --release --target x86_64-pc-windows-gnu
+
+      - name: Build release binary
+        run: cargo build --release --target x86_64-pc-windows-gnu
+
+      - name: Stage package, verify metadata & generate checksums
+        shell: pwsh
+        run: |
+          $tag = '${{ steps.meta.outputs.release_tag }}'
+          $version = '${{ steps.meta.outputs.version }}'
+          $baseVer = '${{ steps.meta.outputs.base_version }}'
+          $exeSrc = './target/x86_64-pc-windows-gnu/release/KerkenezSpeech.exe'
+
+          Remove-Item -Recurse -Force ./release-stage, ./release-assets -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path ./release-stage, ./release-assets | Out-Null
+
+          Copy-Item $exeSrc ./release-stage/KerkenezSpeech.exe -Force
+          Copy-Item ./publish/sherpa-onnx-c-api.dll ./release-stage/sherpa-onnx-c-api.dll -Force
+          Copy-Item ./publish/onnxruntime.dll ./release-stage/onnxruntime.dll -Force
+          Copy-Item ./app.ico ./release-stage/app.ico -Force
+          Copy-Item ./README.md ./release-stage/README.md -Force
+          Copy-Item ./LICENSE ./release-stage/LICENSE -Force
+          Copy-Item ./NOTICES.md ./release-stage/NOTICES.md -Force
+
+          $stagedExe = (Resolve-Path ./release-stage/KerkenezSpeech.exe).Path
+          $tmpOut = Join-Path $env:TEMP "ks-ver-out.txt"
+          $tmpErr = Join-Path $env:TEMP "ks-ver-err.txt"
+          $proc = Start-Process -FilePath $stagedExe -ArgumentList '--version' -NoNewWindow -PassThru -Wait -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+          $verOut = if (Test-Path $tmpOut) { (Get-Content -Raw $tmpOut).Trim() } else { "" }
+          $verErr = if (Test-Path $tmpErr) { (Get-Content -Raw $tmpErr).Trim() } else { "" }
+          Remove-Item $tmpOut, $tmpErr -Force -ErrorAction SilentlyContinue
+          if ($proc.ExitCode -ne 0 -or $verOut -notmatch [regex]::Escape("v$version")) {
+            throw "Smoke check failed (exit $($proc.ExitCode)): stdout='$verOut' stderr='$verErr'"
+          }
+          Write-Host "Smoke check OK: $verOut"
+
+          $vi = (Get-Item $stagedExe).VersionInfo
+          Write-Host "PE VersionInfo -> FileVersion=$($vi.FileVersion) | ProductVersion=$($vi.ProductVersion) | ProductName=$($vi.ProductName)"
+          if (-not $vi.FileVersion -or -not $vi.FileVersion.StartsWith($baseVer)) {
+            throw "PE FileVersion '$($vi.FileVersion)' does not start with expected '$baseVer'"
+          }
+          if (-not $vi.ProductVersion -or -not $vi.ProductVersion.StartsWith($version)) {
+            throw "PE ProductVersion '$($vi.ProductVersion)' does not start with expected '$version'"
+          }
+
+          $zipName = "KerkenezSpeech-$tag-win-x64.zip"
+          $zipPath = "./release-assets/$zipName"
+          Compress-Archive -Path ./release-stage/* -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $outDir = (Resolve-Path ./release-assets).Path
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText((Join-Path $outDir 'SHA256SUMS.txt'), "$zipHash  $zipName`n", $utf8NoBom)
+          Write-Host "Packaged $zipName (SHA256: $zipHash)"
+
+      - name: Create GitHub Release & upload artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: KerkenezSpeech ${{ steps.meta.outputs.release_tag }}
+          files: |
+            ./release-assets/KerkenezSpeech-${{ steps.meta.outputs.release_tag }}-win-x64.zip
+            ./release-assets/SHA256SUMS.txt
+          draft: false
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

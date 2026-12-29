@@ -75,6 +75,7 @@ pub fn run_daemon() -> i32 {
     crate::lazy_win::enable_per_monitor_dpi_awareness();
     logging::init("daemon");
     crate::setup::ensure_uninstall_registration();
+    crate::setup::migrate_legacy_start_menu_shortcut();
 
     let cfg = config::load_or_create();
 

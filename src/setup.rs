@@ -284,7 +284,7 @@ where
     let url_path = from_wide_slice(&path_buf);
     let is_https = uc.nScheme == 2; // INTERNET_SCHEME_HTTPS
 
-    let agent = to_wide("KerkenezSpeech/0.1.0");
+    let agent = to_wide(&format!("KerkenezSpeech/{}", config::CURRENT_VERSION));
     let h_session = unsafe {
         (wh.open)(
             agent.as_ptr(),
@@ -689,29 +689,31 @@ pub fn run_install(quiet: bool) -> i32 {
     config::set_auto_start(auto_start, Some(&dst_exe));
 
     if create_start_menu {
-        let sm_dir = appdata_dir()
-            .join("Microsoft")
-            .join("Windows")
-            .join("Start Menu")
-            .join("Programs")
-            .join("KerkenezSpeech");
+        let sm_programs = start_menu_programs_dir();
+        let sm_dir = start_menu_kerkenez_dir(&sm_programs);
         let _ = fs::create_dir_all(&sm_dir);
-        create_shortcut(
-            &sm_dir.join("KerkenezSpeech.lnk"),
+        let sm_lnk = start_menu_shortcut_path(&sm_programs);
+        if create_shortcut(
+            &sm_lnk,
             &dst_exe,
             "KerkenezSpeech Voice Keyboard",
             &dst_ico,
-        );
+        ) {
+            cleanup_legacy_start_menu(&sm_programs);
+        }
     }
 
     if create_desktop {
-        let dt_lnk = userprofile_dir().join("Desktop").join("KerkenezSpeech.lnk");
-        create_shortcut(
+        let desktop_dir = userprofile_dir().join("Desktop");
+        let dt_lnk = desktop_shortcut_path(&desktop_dir);
+        if create_shortcut(
             &dt_lnk,
             &dst_exe,
             "KerkenezSpeech Voice Keyboard",
             &dst_ico,
-        );
+        ) {
+            let _ = fs::remove_file(legacy_desktop_shortcut_path(&desktop_dir));
+        }
     }
 
     print_out(&format!(
@@ -738,8 +740,10 @@ pub fn ensure_uninstall_registration() {
         return;
     };
     let expected_cmd = format_uninstall_command(&exe_path, false);
+    let expected_loc = install_dir.to_string_lossy();
     if read_uninstall_reg_sz("UninstallString").as_deref() == Some(expected_cmd.as_str())
         && read_uninstall_reg_sz("DisplayVersion").as_deref() == Some(config::CURRENT_VERSION)
+        && read_uninstall_reg_sz("InstallLocation").as_deref() == Some(expected_loc.as_ref())
     {
         return;
     }
@@ -1009,10 +1013,89 @@ fn unregister_uninstall() {
     }
 }
 
-fn create_shortcut(lnk_path: &Path, target: &Path, desc: &str, icon_path: &Path) {
+fn start_menu_programs_dir() -> PathBuf {
+    appdata_dir()
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+}
+
+fn start_menu_kerkenez_dir(sm_programs: &Path) -> PathBuf {
+    sm_programs.join("Kerkenez")
+}
+
+fn start_menu_shortcut_path(sm_programs: &Path) -> PathBuf {
+    start_menu_kerkenez_dir(sm_programs).join("Kerkenez Speech.lnk")
+}
+
+fn legacy_start_menu_dir(sm_programs: &Path) -> PathBuf {
+    sm_programs.join("KerkenezSpeech")
+}
+
+fn legacy_start_menu_folder_shortcut(sm_programs: &Path) -> PathBuf {
+    legacy_start_menu_dir(sm_programs).join("KerkenezSpeech.lnk")
+}
+
+fn legacy_start_menu_root_shortcut(sm_programs: &Path) -> PathBuf {
+    sm_programs.join("KerkenezSpeech.lnk")
+}
+
+fn desktop_shortcut_path(desktop_dir: &Path) -> PathBuf {
+    desktop_dir.join("Kerkenez Speech.lnk")
+}
+
+fn legacy_desktop_shortcut_path(desktop_dir: &Path) -> PathBuf {
+    desktop_dir.join("KerkenezSpeech.lnk")
+}
+
+fn cleanup_legacy_start_menu(sm_programs: &Path) {
+    let _ = fs::remove_file(legacy_start_menu_folder_shortcut(sm_programs));
+    let _ = fs::remove_file(legacy_start_menu_root_shortcut(sm_programs));
+    let _ = fs::remove_dir(legacy_start_menu_dir(sm_programs));
+}
+
+pub fn migrate_legacy_start_menu_shortcut() {
+    let Ok(exe_path) = std::env::current_exe() else {
+        return;
+    };
+    let ico_path = exe_path
+        .parent()
+        .map(|p| p.join("app.ico"))
+        .unwrap_or_default();
+    let sm_programs = start_menu_programs_dir();
+    migrate_legacy_start_menu_shortcut_in(&sm_programs, |new_lnk| {
+        create_shortcut(new_lnk, &exe_path, "KerkenezSpeech Voice Keyboard", &ico_path)
+    });
+}
+
+fn migrate_legacy_start_menu_shortcut_in<F>(sm_programs: &Path, create_new: F)
+where
+    F: FnOnce(&Path) -> bool,
+{
+    let has_legacy = legacy_start_menu_folder_shortcut(sm_programs).is_file()
+        || legacy_start_menu_root_shortcut(sm_programs).is_file();
+    if !has_legacy {
+        let _ = fs::remove_dir(legacy_start_menu_dir(sm_programs));
+        return;
+    }
+
+    let new_lnk = start_menu_shortcut_path(sm_programs);
+    if !new_lnk.is_file() {
+        let _ = fs::create_dir_all(start_menu_kerkenez_dir(sm_programs));
+        if !create_new(&new_lnk) {
+            return;
+        }
+    }
+
+    cleanup_legacy_start_menu(sm_programs);
+}
+
+fn create_shortcut(lnk_path: &Path, target: &Path, desc: &str, icon_path: &Path) -> bool {
+    let mut created = false;
     unsafe {
         if lazy_win::co_initialize_ex(COINIT_APARTMENTTHREADED.0 as u32).is_err() {
-            return;
+            return false;
         }
 
         if let Ok(link) =
@@ -1026,33 +1109,53 @@ fn create_shortcut(lnk_path: &Path, target: &Path, desc: &str, icon_path: &Path)
             if icon_path.exists() {
                 let _ = link.SetIconLocation(PCWSTR(to_wide(&icon_path.to_string_lossy()).as_ptr()), 0);
             }
-            if let Ok(pf) = link.cast::<IPersistFile>() {
-                let _ = pf.Save(PCWSTR(to_wide(&lnk_path.to_string_lossy()).as_ptr()), true);
+            if let Ok(pf) = link.cast::<IPersistFile>()
+                && pf.Save(PCWSTR(to_wide(&lnk_path.to_string_lossy()).as_ptr()), true).is_ok()
+            {
+                created = lnk_path.is_file();
             }
         }
 
         lazy_win::co_uninitialize();
     }
+    created
 }
 
 fn remove_shortcuts() {
     let dt = userprofile_dir().join("Desktop");
-    let _ = fs::remove_file(dt.join("KerkenezSpeech.lnk"));
-    let _ = fs::remove_file(dt.join("Speech Recognation.lnk"));
+    let sm_programs = start_menu_programs_dir();
+    remove_shortcuts_in(&sm_programs, &dt);
+}
 
-    let sm_programs = appdata_dir()
-        .join("Microsoft")
-        .join("Windows")
-        .join("Start Menu")
-        .join("Programs");
-    let _ = fs::remove_dir_all(sm_programs.join("KerkenezSpeech"));
-    let _ = fs::remove_file(sm_programs.join("KerkenezSpeech.lnk"));
+fn remove_shortcuts_in(sm_programs: &Path, desktop_dir: &Path) {
+    let _ = fs::remove_file(desktop_shortcut_path(desktop_dir));
+    let _ = fs::remove_file(legacy_desktop_shortcut_path(desktop_dir));
+    let _ = fs::remove_file(desktop_dir.join("Speech Recognation.lnk"));
+
+    let _ = fs::remove_file(start_menu_shortcut_path(sm_programs));
+    let _ = fs::remove_dir(start_menu_kerkenez_dir(sm_programs));
+    cleanup_legacy_start_menu(sm_programs);
     let _ = fs::remove_dir_all(sm_programs.join("Speech Recognation"));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "kerkenez_speech_setup_test_{}_{}_{}",
+            std::process::id(),
+            id,
+            label
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
 
     #[test]
     fn formats_uninstall_commands_and_install_date() {
@@ -1068,5 +1171,96 @@ mod tests {
         let date = format_install_date();
         assert_eq!(date.len(), 8);
         assert!(date.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn migrates_legacy_start_menu_shortcut_and_removes_empty_folder() {
+        let root = make_temp_dir("migrate_empty");
+        let legacy_dir = legacy_start_menu_dir(&root);
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_lnk = legacy_start_menu_folder_shortcut(&root);
+        fs::write(&legacy_lnk, b"legacy").unwrap();
+
+        migrate_legacy_start_menu_shortcut_in(&root, |new_lnk| {
+            fs::write(new_lnk, b"new").is_ok()
+        });
+
+        assert!(start_menu_shortcut_path(&root).is_file());
+        assert!(!legacy_lnk.exists());
+        assert!(!legacy_dir.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migration_preserves_non_empty_legacy_folder() {
+        let root = make_temp_dir("migrate_nonempty");
+        let legacy_dir = legacy_start_menu_dir(&root);
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_lnk = legacy_start_menu_folder_shortcut(&root);
+        let other = legacy_dir.join("unrelated.txt");
+        fs::write(&legacy_lnk, b"legacy").unwrap();
+        fs::write(&other, b"keep").unwrap();
+
+        migrate_legacy_start_menu_shortcut_in(&root, |new_lnk| {
+            fs::write(new_lnk, b"new").is_ok()
+        });
+
+        assert!(start_menu_shortcut_path(&root).is_file());
+        assert!(!legacy_lnk.exists());
+        assert!(legacy_dir.is_dir());
+        assert!(other.is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migration_keeps_legacy_shortcut_if_create_fails() {
+        let root = make_temp_dir("migrate_fail");
+        let legacy_dir = legacy_start_menu_dir(&root);
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_lnk = legacy_start_menu_folder_shortcut(&root);
+        fs::write(&legacy_lnk, b"legacy").unwrap();
+
+        migrate_legacy_start_menu_shortcut_in(&root, |_new_lnk| false);
+
+        assert!(!start_menu_shortcut_path(&root).exists());
+        assert!(legacy_lnk.is_file());
+        assert!(legacy_dir.is_dir());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_shortcuts_cleans_only_empty_kerkenez_folders() {
+        let root = make_temp_dir("remove_empty");
+        let sm = root.join("Programs");
+        let dt = root.join("Desktop");
+        fs::create_dir_all(start_menu_kerkenez_dir(&sm)).unwrap();
+        fs::create_dir_all(legacy_start_menu_dir(&sm)).unwrap();
+        fs::create_dir_all(&dt).unwrap();
+
+        fs::write(start_menu_shortcut_path(&sm), b"new").unwrap();
+        fs::write(legacy_start_menu_folder_shortcut(&sm), b"legacy").unwrap();
+        fs::write(desktop_shortcut_path(&dt), b"dt-new").unwrap();
+        fs::write(legacy_desktop_shortcut_path(&dt), b"dt-old").unwrap();
+
+        remove_shortcuts_in(&sm, &dt);
+
+        assert!(!start_menu_shortcut_path(&sm).exists());
+        assert!(!start_menu_kerkenez_dir(&sm).exists());
+        assert!(!legacy_start_menu_dir(&sm).exists());
+        assert!(!desktop_shortcut_path(&dt).exists());
+        assert!(!legacy_desktop_shortcut_path(&dt).exists());
+
+        // Sibling shortcut in Programs\Kerkenez must keep the folder intact
+        fs::create_dir_all(start_menu_kerkenez_dir(&sm)).unwrap();
+        let sibling = start_menu_kerkenez_dir(&sm).join("Kerkenez Mail.lnk");
+        fs::write(start_menu_shortcut_path(&sm), b"new").unwrap();
+        fs::write(&sibling, b"mail").unwrap();
+
+        remove_shortcuts_in(&sm, &dt);
+
+        assert!(!start_menu_shortcut_path(&sm).exists());
+        assert!(start_menu_kerkenez_dir(&sm).is_dir());
+        assert!(sibling.is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 }
